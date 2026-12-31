@@ -122,5 +122,18 @@
   dialog { overflow-x: hidden; overscroll-behavior: contain; }
   .handle:focus { outline: none; }
   body:has(dialog[open]) { overflow: hidden; }
+  .split.line { padding: 5px 0; align-items: baseline; }
+  .split.total { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 10px; margin-bottom: 6px; }
+  .card > p.mute { margin: 2px 0 10px; }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+  /* Layar PIN: papan angka menempel di bawah agar terjangkau ibu jari */
+  body.locked { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; padding-bottom: 0; box-sizing: border-box; }
+  body.locked main { flex: 1; display: flex; flex-direction: column; width: 100%; box-sizing: border-box; padding: 16px 20px calc(12px + env(safe-area-inset-bottom)); }
+  body.locked .pin { flex: 1; display: flex; flex-direction: column; width: 100%; margin: 0 auto; padding: 0; background: none; border: 0; box-shadow: none; }
+  body.locked .pin h2 { margin-top: auto; }
+  body.locked .err { min-height: 20px; margin: 0; }
+  body.locked .pad { margin-top: auto; gap: 10px; }
+  body.locked .pad button { width: 100%; max-width: 96px; height: 56px; border-radius: 18px; touch-action: manipulation; }
+  body.locked .pin button.link { margin: 6px auto 0; }
+  @media (max-height: 640px) { body.locked .pad button { height: 48px; } body.locked .pad { gap: 6px; } }
 </style>

@@ -4,7 +4,9 @@ var SCHEMA = {
   Master_Unit: ['unit_id', 'nama_unit', 'tipe_unit', 'hitung_target_pribadi', 'warna_hex', 'aktif'],
   Config_Periode: ['periode_yyyy_mm', 'unit_id', 'target_pendapatan', 'mode_alokasi', 'status'],
   Pos_Pembayaran: ['pos_id', 'unit_id', 'nama_pos', 'tipe_dana', 'target_nominal', 'persen_alokasi', 'jatuh_tempo_tgl', 'prioritas', 'mode_rollover', 'aktif'],
-  Transaksi: ['tx_id', 'idempotency_key', 'tanggal', 'unit_id', 'jenis', 'pos_id', 'ref_transfer', 'nominal', 'metode', 'status_dana', 'catatan', 'bukti_url', 'kategori'],
+  Transaksi: ['tx_id', 'idempotency_key', 'tanggal', 'unit_id', 'jenis', 'pos_id', 'ref_transfer', 'nominal', 'metode', 'status_dana', 'catatan', 'bukti_url', 'kategori', 'utang_id'],
+  Utang: ['utang_id', 'idempotency_key', 'unit_id', 'jenis', 'asal', 'nama', 'nominal', 'tanggal', 'jatuh_tempo', 'catatan', 'tx_awal', 'status'],
+  Dompet: ['dompet_id', 'nama', 'jenis', 'warna', 'aktif'],
   Kategori: ['kategori_id', 'nama', 'kata_kunci', 'aktif'],
   Saldo_Opname: ['opname_id', 'tanggal', 'unit_id', 'metode', 'saldo_buku', 'saldo_aktual', 'selisih', 'tx_penyesuaian_id'],
   Tutup_Buku: ['periode_yyyy_mm', 'unit_id', 'closed_at', 'sisa_kas', 'ringkasan_carry_json', 'status_check'],
@@ -12,7 +14,7 @@ var SCHEMA = {
 };
 
 // Kolom yang harus tetap teks agar Sheets tidak mengubahnya menjadi tanggal.
-var TEXT_COLS = ['periode_yyyy_mm', 'tanggal', 'closed_at', 'timestamp', 'idempotency_key', 'catatan', 'nama_unit', 'nama_pos', 'ringkasan', 'nama', 'kata_kunci'];
+var TEXT_COLS = ['periode_yyyy_mm', 'tanggal', 'closed_at', 'timestamp', 'idempotency_key', 'catatan', 'nama_unit', 'nama_pos', 'ringkasan', 'nama', 'kata_kunci', 'jatuh_tempo'];
 
 var SS_CACHE;
 
@@ -32,7 +34,9 @@ function id_(prefix) {
 }
 
 function read_(name) {
-  var values = ss_().getSheetByName(name).getDataRange().getValues();
+  var sheet = ss_().getSheetByName(name);
+  if (!sheet) throw new Error('Tab ' + name + ' belum ada. Jalankan setup di Apps Script.');
+  var values = sheet.getDataRange().getValues();
   var head = values.shift();
   return values.filter(function (r) { return r[0] !== ''; }).map(function (r) {
     var o = {};

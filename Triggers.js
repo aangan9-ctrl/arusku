@@ -8,6 +8,12 @@ function installTriggers() {
 function dailyMorningBrief() {
   var today = today_();
   var day = Number(today.slice(8, 10));
+  var batas = Utilities.formatDate(new Date(Date.now() + 3 * 864e5), TZ, 'yyyy-MM-dd');
+  var tagihan = getDebts('ALL').filter(function (d) { return d.sisa > 0 && d.jatuh_tempo && d.jatuh_tempo <= batas; })
+    .map(function (d) {
+      return '  - ' + d.jenis + ' ' + d.nama + ' ' + d.jatuh_tempo + ': Rp' + d.sisa.toLocaleString('id-ID') +
+        (d.jatuh_tempo < today ? ' (LEWAT)' : '');
+    });
   var lines = compute_(today.slice(0, 7)).map(function (r) {
     var s = r.summary;
     var due = r.pos.filter(function (p) {
@@ -16,10 +22,12 @@ function dailyMorningBrief() {
       return '  - ' + p.nama_pos + ' tgl ' + p.jatuh_tempo_tgl + ': Rp' + p.sisaKurang.toLocaleString('id-ID') +
         (p.jatuh_tempo_tgl < day ? ' (LEWAT)' : '');
     });
-    return [r.unit.nama_unit + ': gap Rp' + s.gapTarget.toLocaleString('id-ID') + ', butuh/hari Rp' +
-      s.needPerDay.toLocaleString('id-ID')].concat(due).join('\n');
+    var rp = function (n) { return (n < 0 ? '-' : '') + 'Rp' + Math.abs(n).toLocaleString('id-ID'); };
+    var head = r.unit.nama_unit + ': uang bebas ' + rp(s.bebas) + ', tagihan ' + rp(s.tagihan) +
+      (s.target ? ', target tercapai ' + Math.round((s.target - s.gapTarget) / s.target * 100) + '%' : '');
+    return [head].concat(due).join('\n');
   });
-  MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'ArusKu - Ringkasan ' + today, lines.join('\n\n'));
+  MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'ArusKu - Ringkasan ' + today, lines.concat(tagihan.length ? ['Utang & piutang:\n' + tagihan.join('\n')] : []).join('\n\n'));
 }
 
 function weeklyBackup() {

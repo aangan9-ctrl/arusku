@@ -6,7 +6,7 @@
 var API_FUNCTIONS = ['getBootstrapData', 'previewAutoSplit', 'saveTransaction', 'saveAllocations', 'saveOwnerDraw',
   'recordOpname', 'tutupBukuPeriode', 'bukaPeriode', 'voidTransaction', 'editTransaction', 'settleTransaction', 'moveMethod',
   'getHistory', 'getReport', 'getCategoryReport', 'exportPdf', 'getCategories', 'saveCategory', 'getPos', 'savePos',
-  'getUnits', 'saveUnit'];
+  'getUnits', 'saveUnit', 'getDebts', 'saveDebt', 'payDebt', 'cancelDebt', 'getWallets', 'saveWallet'];
 
 function doGet() { return ContentService.createTextOutput('ArusKu API aktif.'); }
 

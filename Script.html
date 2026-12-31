@@ -1,7 +1,7 @@
 <script>
 (function () {
   var QKEY = 'arusku_queue_v1';
-  var state = { tab: 'home', unit: 'ALL', periode: '', filter: 'all', data: null, jenis: '', q: '', token: 0, tx: {} };
+  var state = { tab: 'home', unit: 'ALL', periode: '', filter: 'all', data: null, jenis: '', q: '', token: 0, tx: {}, debtView: 'Utang', debts: [] };
   var HKEY = 'arusku_hide', hidden = false;
   try { hidden = localStorage.getItem(HKEY) === '1'; } catch (e) {}
   var CKEY = 'arusku_api', LKEY = 'arusku_last', FKEY = 'arusku_pin_fail', cfg = null;
@@ -17,7 +17,7 @@
   };
   var LABEL = { Income: 'Pemasukan', Expense: 'Pengeluaran', Transfer_Pos: 'Isi pos', Owner_Draw: 'Draw / Setor', Opname: 'Penyesuaian',
     Cleared: 'Lunas', Pending_Piutang: 'Piutang', Tertahan: 'Tertahan', Batal: 'Batal', Wajib: 'Wajib', Modal_Putar: 'Modal putar',
-    Cadangan: 'Cadangan', Draw: 'Ambil pemilik' };
+    Cadangan: 'Cadangan', Draw: 'Ambil pemilik', Dana_Masuk: 'Dana masuk', Dana_Keluar: 'Dana keluar' };
   function tgl(s) {
     var p = String(s).split('-');
     return p.length === 3 ? Number(p[2]) + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'][p[1] - 1] + ' ' + p[0] : s;
@@ -28,9 +28,20 @@
     return '<input class="money" name="' + name + '" inputmode="numeric" autocomplete="off" placeholder="0" value="' +
       (value ? Number(value).toLocaleString('id-ID') : '') + '" ' + (extra || '') + '>';
   }
+  var WKEY = 'arusku_dompet';
+  function wallets() { return state.data.dompet.filter(function (d) { return d.aktif; }); }
+  function walletName(id) {
+    var d = state.data.dompet.filter(function (x) { return x.dompet_id === id; })[0];
+    return d ? d.nama : id;
+  }
+  function lastWallet() {
+    var id = readStore(WKEY), list = wallets();
+    return list.some(function (d) { return d.dompet_id === id; }) ? id : list[0].dompet_id;
+  }
   function chips(name, selected) {
-    return '<div class="chips">' + ['Cash', 'QRIS', 'Transfer'].map(function (m) {
-      return '<label><input type="radio" name="' + name + '" value="' + m + '"' + (m === selected ? ' checked' : '') + '><span>' + m + '</span></label>';
+    return '<div class="chips wrap">' + wallets().map(function (d) {
+      return '<label><input type="radio" name="' + name + '" value="' + esc(d.dompet_id) + '"' + (d.dompet_id === selected ? ' checked' : '') +
+        '><span>' + esc(d.nama) + '</span></label>';
     }).join('') + '</div>';
   }
   function setBusy(d) { busy += d; $('bar').style.display = busy > 0 ? 'block' : 'none'; }
@@ -148,7 +159,7 @@
 
   function pinScreen(title, message, done, extra) {
     var pin = '';
-    document.body.classList.add('setup');
+    document.body.classList.add('setup', 'locked');
     $('view').innerHTML = '<div class="card pin"><h2>' + title + '</h2><div class="dots" aria-live="polite"></div>' +
       '<p class="err" role="alert">' + esc(message || '') + '</p><div class="pad">' +
       ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'].map(function (k) {
@@ -224,9 +235,9 @@
 
   function startApp(last) {
     pinPress = null;
-    document.body.classList.remove('setup');
+    document.body.classList.remove('setup', 'locked');
     // Data terakhir ditampilkan dulu, supaya bisa mencatat walau sedang offline.
-    if (last) {
+    if (last && last.dompet) {
       state.data = last;
       state.periode = last.periode;
       $('periode').value = last.periode;
@@ -243,6 +254,7 @@
   function showSetup(message) {
     pinPress = null;
     var saved = cfg || readStore(CKEY);
+    document.body.classList.remove('locked');
     document.body.classList.add('setup');
     $('view').innerHTML = '<div class="card"><h2>Sambungkan ke database Anda</h2><form id="link" novalidate>' +
       field('URL web app Apps Script', '<input name="url" type="url" required placeholder="https://script.google.com/macros/s/…/exec" value="' + esc(saved ? saved.url : '') + '">') +
@@ -327,6 +339,7 @@
     if (hit) { state.data = hit; render(); }
     call('getBootstrapData', [periode, unit], function (d) {
       if (unit !== state.unit || periode !== state.periode) return;
+      if (!d.dompet) return toast('Code.gs di Apps Script belum diperbarui.');
       state.data = d;
       state.periode = d.periode;
       cache[unit + d.periode] = d;
@@ -349,7 +362,7 @@
       view.rows.push(p);
       var sign = p.status_dana !== 'Cleared' ? 0 : p.jenis === 'Income' ? 1 : p.jenis === 'Expense' ? -1 : 0;
       view.kas += sign * p.nominal;
-      view.saldo[p.metode] += sign * p.nominal;
+      view.saldo[p.metode] = (view.saldo[p.metode] || 0) + sign * p.nominal;
     });
     return view;
   }
@@ -427,14 +440,14 @@
     var acts = '';
     if (!batal && String(t.idempotency_key).indexOf('CLOSE:') !== 0) {
       if (t.status_dana !== 'Cleared') acts += btn('lunas', 'Lunasi');
-      if (!t.ref_transfer && t.jenis !== 'Opname') acts += btn('edit', 'Ubah');
+      if (!t.ref_transfer && !t.utang_id && t.jenis !== 'Opname') acts += btn('edit', 'Ubah');
       acts += btn('void', 'Batalkan');
     }
-    return '<div class="card' + (batal ? ' batal' : '') + '"><div class="split"><div><b>' + esc(LABEL[t.jenis] || t.jenis) + '</b> · ' + esc(t.metode) +
+    return '<div class="card' + (batal ? ' batal' : '') + '"><div class="split"><div><b>' + esc(LABEL[t.jenis] || t.jenis) + '</b> · ' + esc(walletName(t.metode)) +
       (catName(t.kategori) ? '<div>' + esc(catName(t.kategori)) + '</div>' : '') +
       '<div class="mute">' + esc(tgl(t.tanggal)) + ' · ' + esc(unitName(t.unit_id)) + ' · ' + esc(LABEL[t.status_dana] || t.status_dana) +
       (t.catatan ? '<br>' + esc(t.catatan) : '') +
-      '</div></div><b class="' + (t.jenis === 'Income' ? 'in' : t.jenis === 'Expense' || t.jenis === 'Owner_Draw' ? 'out' : '') + '">' + rp(t.nominal) + '</b></div>' + (acts ? '<div class="row acts">' + acts + '</div>' : '') + '</div>';
+      '</div></div><b class="' + (t.jenis === 'Income' || t.jenis === 'Dana_Masuk' ? 'in' : ['Expense', 'Owner_Draw', 'Dana_Keluar'].indexOf(t.jenis) >= 0 ? 'out' : '') + '">' + rp(t.nominal) + '</b></div>' + (acts ? '<div class="row acts">' + acts + '</div>' : '') + '</div>';
   }
 
   function txList(rows, empty) { return rows.map(txCard).join('') || '<p class="mute">' + empty + '</p>'; }
@@ -493,7 +506,7 @@
     var active = d.units.filter(function (u) { return u.unit_id === state.unit; })[0];
     document.documentElement.style.setProperty('--p', active && /^#[0-9a-f]{6}$/i.test(active.warna_hex) ? active.warna_hex : '#0f766e');
     [].forEach.call(document.querySelectorAll('.tabs [data-tab]'), function (b) {
-      var tab = state.tab === 'report' || state.tab === 'close' ? 'more' : state.tab;
+      var tab = state.tab === 'report' || state.tab === 'close' || state.tab === 'debt' ? 'more' : state.tab;
       b.className = b.dataset.tab === tab ? 'on' : '';
       if (!b.querySelector('svg')) b.innerHTML = icon(b.dataset.tab) + '<span>' + b.textContent + '</span>';
     });
@@ -503,22 +516,47 @@
 
     var html = '';
     if (state.tab === 'home') {
-      var metric = function (label, v) { return '<div class="card"><div class="mute">' + label + '</div><b>' + money_(v) + '</b></div>'; };
       var due = d.posStatus.filter(function (p) { return p.sisaKurang > 0; })
         .sort(function (a, b) { return (a.jatuh_tempo_tgl || 99) - (b.jatuh_tempo_tgl || 99); }).slice(0, 3);
-      html = '<div class="card hero"><div class="mute">Kas Bersih' + (queued.rows.length ? ' · ' + queued.rows.length + ' menunggu kirim' : '') +
+      var semua = state.unit === 'ALL';
+      var bebas = s.bebas, diff = d.arus.kini.pendapatan - d.arus.kini.pengeluaran;
+      var baris = function (label, value, cls) {
+        return '<div class="split line ' + (cls || '') + '"><span>' + label + '</span><b>' + value + '</b></div>';
+      };
+      var banding = function (kini, lalu) {
+        if (!lalu) return '';
+        var p = Math.round((kini - lalu) / lalu * 100);
+        return ' <span class="mute">' + (p >= 0 ? '▲ ' : '▼ ') + Math.abs(p) + '%</span>';
+      };
+      var saldoList = wallets().concat(d.dompet.filter(function (w) { return !w.aktif && queued.saldo[w.dompet_id]; }));
+      html = '<div class="card hero"><div class="mute">Total saldo' + (queued.rows.length ? ' · ' + queued.rows.length + ' menunggu kirim' : '') +
         '</div><div class="row"><div class="big" id="kas">' + money_(queued.kas) + '</div>' +
         '<button class="eye" data-eye aria-label="' + (hidden ? 'Tampilkan saldo' : 'Sembunyikan saldo') + '">' + icon(hidden ? 'eyeOff' : 'eye') + '</button></div></div>' +
         '<div class="actions">' + [['masuk', 'Masuk', 't1'], ['keluar', 'Keluar', 't2'], ['isi', 'Isi Pos', 't3'], ['draw', 'Setor', 't4'], ['lain', 'Lainnya', 't1']].map(function (x) {
           return '<button ' + (x[0] === 'lain' ? 'data-tab="more"' : 'data-act="' + x[0] + '"') + '><span class="round ' + x[2] + '">' + icon(x[0]) + '</span>' + x[1] + '</button>';
         }).join('') + '</div>' +
-        '<div class="head"><h2>Saldo</h2><button data-act="opname">Opname</button></div><div class="wallets">' +
-        [['Cash', '#157f78'], ['QRIS', '#6d4bc4'], ['Transfer', '#e08f2c']].map(function (m) {
-          return '<div class="card" style="--tint:' + m[1] + '"><div class="mute">' + m[0] + '</div><b>' + money_(queued.saldo[m[0]]) + '</b></div>';
+        '<div class="head"><h2>Dompet</h2><button data-wallets>Atur</button></div><div class="wallets">' +
+        saldoList.map(function (w) {
+          return '<div class="card" style="--tint:' + (/^#[0-9a-f]{6}$/i.test(w.warna) ? w.warna : '#0f766e') + '"><div class="mute">' + esc(w.nama) +
+            '</div><b>' + money_(queued.saldo[w.dompet_id] || 0) + '</b></div>';
         }).join('') + '</div>' +
-        '<div class="grid">' + metric('Safe-to-Spend/Hari', s.safeToSpend) + metric('Gap Target', s.gapTarget) +
-        metric('Butuh/Hari', s.needPerDay) + metric('Sisa Pos Wajib', s.wajibGap) + '</div>' +
-        (d.pending.length ? '<h2>Piutang / tertahan</h2>' + txList(d.pending, '') : '') +
+        '<div class="card"><div class="mute">' + (semua ? 'Uang bebas pribadi' : 'Uang bebas unit ini') + '</div>' +
+        '<div class="big ' + (bebas < 0 ? 'out' : 'in') + '">' + money_(bebas) + '</div>' +
+        '<p class="mute">' + (bebas < 0 ? 'Saldo belum cukup untuk menutup pos dan tagihan.' : 'Aman dipakai, di luar pos dan tagihan.') + '</p>' +
+        baris(semua ? 'Saldo pribadi' : 'Saldo', money_(semua ? s.bebasKas : s.kasBersih)) +
+        baris('Disisihkan di pos', '− ' + money_(semua ? s.bebasAmplop : s.saldoAmplop)) +
+        baris('Tagihan belum dibayar', '− ' + money_(semua ? s.bebasTagihan : s.tagihan)) + '</div>' +
+        '<div class="card"><div class="mute">Bulan ini</div>' +
+        baris('Pemasukan' + banding(d.arus.kini.pendapatan, d.arus.lalu.pendapatan), money_(d.arus.kini.pendapatan), 'in') +
+        baris('Pengeluaran' + banding(d.arus.kini.pengeluaran, d.arus.lalu.pengeluaran), money_(d.arus.kini.pengeluaran), 'out') +
+        baris(diff < 0 ? 'Defisit' : 'Sisa lebih', money_(diff), diff < 0 ? 'out total' : 'total') +
+        (d.arus.top ? '<div class="mute">Pengeluaran terbesar: <b>' + esc(d.arus.top.nama) + '</b> ' + money_(d.arus.top.kini) + '</div>' : '') + '</div>' +
+        (s.target ? '<div class="card"><div class="split"><span class="mute">Target pendapatan</span><b>' +
+          Math.min(100, Math.round((s.target - s.gapTarget) / s.target * 100)) + '%</b></div><progress max="' + s.target + '" value="' + (s.target - s.gapTarget) +
+          '"></progress><div class="mute">' + (s.gapTarget ? 'Kurang ' + money_(s.gapTarget) + ' dari ' + money_(s.target) : 'Target tercapai') + '</div></div>' : '') +
+        '<div class="head"><h2>Utang & Piutang</h2><button data-tab="debt">Lihat semua</button></div>' +
+        ((d.debts || []).slice(0, 2).map(function (x) { return debtCard(x, false); }).join('') || '<p class="mute">Tidak ada yang belum lunas.</p>') +
+        (d.pending.length ? '<h2>Belum cair / tertahan</h2>' + txList(d.pending, '') : '') +
         '<h2>Pos terdekat</h2>' + (due.map(posCard).join('') || '<p class="mute">Semua pos terpenuhi.</p>') +
         '<h2>Transaksi terbaru</h2>' + txList(d.recentTx, 'Belum ada transaksi.');
     } else if (state.tab === 'pos') {
@@ -529,12 +567,17 @@
         return '<button data-filter="' + f[0] + '" class="' + (state.filter === f[0] ? 'on' : '') + '">' + f[1] + '</button>';
       }).join('') + '<button data-act="split">Auto-Split</button><button data-editpos="">+ Pos</button></div>' + (list.map(posCard).join('') || '<p class="mute">Kosong.</p>');
     } else if (state.tab === 'history') {
-      html = '<div class="row"><select id="jenis" aria-label="Jenis">' + ['', 'Income', 'Expense', 'Transfer_Pos', 'Owner_Draw', 'Opname'].map(function (j) {
+      html = '<div class="row"><select id="jenis" aria-label="Jenis">' + ['', 'Income', 'Expense', 'Transfer_Pos', 'Owner_Draw', 'Dana_Masuk', 'Dana_Keluar', 'Opname'].map(function (j) {
         return '<option value="' + j + '"' + (j === state.jenis ? ' selected' : '') + '>' + (LABEL[j] || 'Semua jenis') + '</option>';
       }).join('') + '</select><input id="q" type="search" placeholder="Cari" value="' + esc(state.q) + '"></div><div id="list">Memuat…</div>';
+    } else if (state.tab === 'debt') {
+      html = '<div class="row"><button class="primary" data-newdebt="Utang">+ Utang</button><button class="primary" data-newdebt="Piutang">+ Piutang</button></div>' +
+        '<div class="filters">' + ['Utang', 'Piutang', 'Lunas'].map(function (v) {
+          return '<button data-debtview="' + v + '" class="' + (state.debtView === v ? 'on' : '') + '">' + v + '</button>';
+        }).join('') + '</div><div id="list">Memuat…</div>';
     } else if (state.tab === 'more') {
-      html = '<h2>Menu</h2><div class="menu">' + [['data-tab="report"', 'report', 'Laporan & PDF'], ['data-tab="close"', 'close', 'Tutup Buku'],
-        ['data-act="opname"', 'opname', 'Opname saldo'], ['data-act="pindah"', 'pindah', 'Pindah metode'], ['data-cats', 'tag', 'Kategori pengeluaran'], ['data-units', 'more', 'Kelola unit'], ['data-lock', 'lock', 'Kunci sekarang'], ['data-newpin', 'key', 'Ganti PIN'], ['data-link', 'out', 'Putuskan sambungan']].map(function (x) {
+      html = '<h2>Menu</h2><div class="menu">' + [['data-tab="report"', 'report', 'Laporan & PDF'], ['data-tab="debt"', 'draw', 'Utang & Piutang'], ['data-tab="close"', 'close', 'Tutup Buku'],
+        ['data-wallets', 'pos', 'Dompet'], ['data-act="opname"', 'opname', 'Cocokkan saldo'], ['data-act="pindah"', 'pindah', 'Pindah dompet'], ['data-cats', 'tag', 'Kategori pengeluaran'], ['data-units', 'more', 'Kelola unit'], ['data-lock', 'lock', 'Kunci sekarang'], ['data-newpin', 'key', 'Ganti PIN'], ['data-link', 'out', 'Putuskan sambungan']].map(function (x) {
           return '<button ' + x[0] + '>' + icon(x[1]) + x[2] + '</button>';
         }).join('') + '</div>';
     } else if (state.tab === 'report') {
@@ -557,6 +600,7 @@
     }
     if (state.tab === 'history') loadHistory();
     if (state.tab === 'report') loadReport();
+    if (state.tab === 'debt') loadDebts();
     badge();
   }
 
@@ -594,7 +638,8 @@
     showForm('Ubah transaksi',
       field('Tanggal', '<input name="tanggal" type="date" required value="' + esc(t.tanggal) + '">') +
       field('Nominal', money('nominal', t.nominal, 'required')) +
-      field('Metode', select('metode', ['Cash', 'QRIS', 'Transfer'], t.metode)) +
+      field('Dompet', select('metode', state.data.dompet.filter(function (w) { return w.aktif || w.dompet_id === t.metode; })
+        .map(function (w) { return [w.dompet_id, w.nama]; }), t.metode)) +
       field('Status dana', select('status', ['Cleared', 'Pending_Piutang', 'Tertahan'].map(function (v) { return [v, LABEL[v]]; }), t.status_dana)) +
       field('Catatan', '<input name="catatan" maxlength="200" value="' + esc(t.catatan) + '">') +
       (t.jenis === 'Expense' ? field('Kategori', select('kategori', [['', 'Tanpa kategori']].concat(state.data.categories.filter(function (k) {
@@ -643,7 +688,7 @@
     var d = state.data;
     var pos = d.posStatus.filter(function (p) { return p.pos_id === posId; })[0];
     var unit = pos ? pos.unit_id : (state.unit !== 'ALL' ? state.unit : d.units[0].unit_id);
-    var titles = { masuk: 'Pemasukan', keluar: 'Pengeluaran', isi: 'Isi Pos', bayar: 'Bayar Pos', draw: 'Draw / Setor', opname: 'Opname', split: 'Auto-Split', pindah: 'Pindah Metode' };
+    var titles = { masuk: 'Pemasukan', keluar: 'Pengeluaran', isi: 'Isi Pos', bayar: 'Bayar Pos', draw: 'Draw / Setor', opname: 'Cocokkan Saldo', split: 'Auto-Split', pindah: 'Pindah Dompet' };
     var needPos = act === 'isi' || act === 'bayar';
     var spending = act === 'keluar' || act === 'bayar';
     var units = options(d.units, 'unit_id', 'nama_unit', unit);
@@ -655,15 +700,19 @@
       field(act === 'draw' ? 'Dari unit' : 'Unit', '<select name="unit">' + units + '</select>') +
       (act === 'draw' ? field('Ke unit', '<select name="to">' + options(d.units, 'unit_id', 'nama_unit', 'U_PRIBADI') + '</select>') : '') +
       (needPos ? field('Pos', '<select name="pos" required>' + posOptions(unit) + '</select>') : '') +
-      field(act === 'opname' ? 'Saldo aktual pada metode di bawah' : 'Nominal', money('nominal', 0, 'required')) +
+      field(act === 'opname' ? 'Saldo sebenarnya di dompet' : 'Nominal', money('nominal', 0, 'required')) +
       (act === 'opname' ? '' : '<div class="row">' + d.presets.map(function (n) {
         return '<button type="button" data-preset="' + n + '">+' + (n / 1000) + 'rb</button>';
       }).join('') + '</div>') +
       (spending ? field('Untuk apa?', '<input name="catatan" maxlength="200" placeholder="mis. token listrik">') + catChips() : '') +
-      (act === 'pindah' ? 'Dari metode' : 'Metode') + chips('metode', 'Cash') +
-      (act === 'pindah' ? 'Ke metode' + chips('ke', 'Transfer') : '') + '<p class="err" role="alert"></p>' +
+      (act === 'pindah' || act === 'draw' ? 'Dari dompet' : 'Dompet') + chips('metode', lastWallet()) +
+      (act === 'pindah' ? 'Ke dompet' + chips('ke', wallets().filter(function (w) { return w.dompet_id !== lastWallet(); }).concat(wallets())[0].dompet_id) : '') +
+      (act === 'draw' ? 'Ke dompet' + chips('ke', lastWallet()) : '') +
+      (act === 'opname' ? field('Yang dicocokkan', select('cakupan', [['dompet', 'Seluruh isi dompet (semua unit)'], ['unit', 'Hanya uang unit di atas']], 'dompet')) +
+        '<p class="mute" id="tercatat"></p>' : '') +
+      '<p class="err" role="alert"></p>' +
       (act === 'split' || act === 'pindah' ? '' : '<details><summary>Detail</summary>' +
-        (act === 'draw' || act === 'opname' ? '' : field('Status dana', select('status', [['Cleared', 'Lunas'], ['Pending_Piutang', 'Piutang'], ['Tertahan', 'Tertahan']], 'Cleared'))) +
+        (act === 'draw' || act === 'opname' ? '' : field('Status dana', select('status', [['Cleared', 'Lunas'], ['Pending_Piutang', 'Belum cair'], ['Tertahan', 'Tertahan']], 'Cleared'))) +
         (spending ? '' : field('Catatan', '<input name="catatan" maxlength="200">')) +
         (act === 'draw' || act === 'opname' ? '' : field('Link bukti', '<input name="bukti" type="url">')) + '</details>') +
       '<div class="row"><button type="button" data-cancel>Batal</button><button class="primary" type="submit">' + (act === 'split' ? 'Pratinjau' : 'Simpan') + '</button></div>';
@@ -671,6 +720,18 @@
     var form = $('form');
     form.innerHTML = '<div class="handle" tabindex="-1" autofocus></div>' + html;
     if (needPos) form.elements.unit.onchange = function () { form.elements.pos.innerHTML = posOptions(this.value); };
+    if (act === 'opname') {
+      var info = function () {
+        var f = form.elements, total = 0;
+        if (!f.cakupan || !form.querySelector('#tercatat')) return;
+        Object.keys(d.saldoUnit).forEach(function (u) {
+          if (f.cakupan.value === 'dompet' || u === f.unit.value) total += d.saldoUnit[u][f.metode.value] || 0;
+        });
+        form.querySelector('#tercatat').textContent = 'Tercatat di aplikasi: ' + rp(total) + '. Selisihnya akan dicatat ke unit di atas.';
+      };
+      form.onchange = info;
+      info();
+    } else form.onchange = null;
     if (spending) {
       var touched = false;
       var apply = function () {
@@ -697,13 +758,15 @@
         p.kategori_baru = val('katbaru').trim();
         if (!p.kategori && !p.kategori_baru) { form.querySelector('.err').textContent = 'Pilih kategori pengeluaran.'; return; }
       }
+      writeStore(WKEY, p.metode);
       $('sheet').close();
       if (act === 'split') return split(p);
       if (act === 'pindah') { p.from = p.metode; p.to = val('ke'); return enqueue('moveMethod', p); }
-      if (act === 'draw') { p.from_unit = p.unit_id; p.to_unit = val('to'); return enqueue('saveOwnerDraw', p); }
+      if (act === 'draw') { p.from_unit = p.unit_id; p.to_unit = val('to'); p.metode_to = val('ke'); return enqueue('saveOwnerDraw', p); }
       // Opname harus online: saldo buku dibandingkan pada saat itu juga.
       if (act === 'opname') {
         p.saldo_aktual = p.nominal;
+        p.cakupan = val('cakupan');
         return call('recordOpname', [p], function (r) { toast('Selisih ' + rp(r.selisih)); load(); });
       }
       p.jenis = { masuk: 'Income', keluar: 'Expense', bayar: 'Expense', isi: 'Transfer_Pos' }[act];
@@ -723,6 +786,97 @@
         enqueue('saveAllocations', p);
       });
     });
+  }
+
+  /* ---------- Dompet ---------- */
+  function openWallets() {
+    var list = state.data.dompet;
+    var total = function (id) {
+      return Object.keys(state.data.saldoUnit).reduce(function (a, u) { return a + (state.data.saldoUnit[u][id] || 0); }, 0);
+    };
+    var form = $('form');
+    form.onsubmit = function (ev) { ev.preventDefault(); };
+    form.onchange = null;
+    form.innerHTML = '<div class="handle" tabindex="-1" autofocus></div><h2>Dompet</h2><p class="mute">Tempat uang disimpan, dipakai bersama semua unit.</p>' +
+      list.map(function (w, i) {
+        return '<div class="card split"><div><b>' + esc(w.nama) + '</b><div class="mute">' + esc(w.jenis) + (w.aktif ? ' · ' + rp(total(w.dompet_id)) : ' · nonaktif') +
+          '</div></div><button type="button" data-wallet="' + i + '">Ubah</button></div>';
+      }).join('') + '<div class="row"><button type="button" data-cancel>Tutup</button><button type="button" class="primary" data-wallet="new">+ Tambah dompet</button></div>';
+    [].forEach.call(form.querySelectorAll('[data-wallet]'), function (b) {
+      b.onclick = function () { editWallet(list[b.dataset.wallet]); };
+    });
+    if (!$('sheet').open) $('sheet').showModal();
+  }
+
+  function editWallet(w) {
+    var isNew = !w;
+    w = w || { nama: '', jenis: 'Bank', warna: '#157f78', aktif: true };
+    showForm(isNew ? 'Dompet baru' : 'Ubah dompet',
+      field('Nama', '<input name="nama" maxlength="24" required placeholder="mis. BSI, Jago, OVO" value="' + esc(w.nama) + '">') +
+      field('Jenis', select('jenis', ['Tunai', 'Bank', 'E-Wallet', 'Lainnya'], w.jenis)) +
+      field('Warna', '<input name="warna" type="color" value="' + esc(w.warna) + '">') +
+      field('Aktif?', select('aktif', [['1', 'Ya'], ['0', 'Tidak']], w.aktif ? '1' : '0')),
+      function (f, ok, fail) {
+        call('saveWallet', [{ dompet_id: w.dompet_id || '', nama: f.nama.value, jenis: f.jenis.value, warna: f.warna.value,
+          aktif: f.aktif.value === '1' }], ok, fail);
+      });
+  }
+
+  /* ---------- Utang & piutang ---------- */
+  function debtCard(d, actions) {
+    var lewat = d.sisa && d.jatuh_tempo && d.jatuh_tempo < todayWib();
+    var label = d.jenis === 'Utang' ? 'Bayar' : 'Terima';
+    return '<div class="card"><div class="split"><div><b>' + esc(d.nama) + '</b><div class="mute">' + esc(d.jenis) + ' · ' + esc(unitName(d.unit_id)) +
+      (d.jatuh_tempo ? ' · <span class="' + (lewat ? 'out' : '') + '">' + (lewat ? 'lewat ' : 'tempo ') + esc(tgl(d.jatuh_tempo)) + '</span>' : '') +
+      (d.catatan ? '<br>' + esc(d.catatan) : '') + '</div></div><b class="' + (d.jenis === 'Utang' ? 'out' : 'in') + '">' + rp(d.sisa) + '</b></div>' +
+      '<progress max="' + d.nominal + '" value="' + d.dibayar + '"></progress><div class="mute">Terbayar ' + rp(d.dibayar) + ' dari ' + rp(d.nominal) + '</div>' +
+      (actions && d.sisa ? '<div class="row acts"><button data-pay="' + esc(d.utang_id) + '">' + label + '</button>' +
+        (d.dibayar ? '' : '<button data-cancel-debt="' + esc(d.utang_id) + '">Batalkan</button>') + '</div>' : '') + '</div>';
+  }
+
+  function loadDebts() {
+    var token = ++state.token;
+    call('getDebts', [state.unit], function (list) {
+      if (token !== state.token || state.tab !== 'debt') return;
+      state.debts = list;
+      var sum = function (jenis) { return list.reduce(function (s, d) { return d.jenis === jenis ? s + d.sisa : s; }, 0); };
+      var shown = list.filter(function (d) { return state.debtView === 'Lunas' ? !d.sisa : d.sisa && d.jenis === state.debtView; });
+      $('list').innerHTML = '<div class="grid"><div class="card"><div class="mute">Sisa utang</div><b class="out">' + rp(sum('Utang')) + '</b></div>' +
+        '<div class="card"><div class="mute">Sisa piutang</div><b class="in">' + rp(sum('Piutang')) + '</b></div></div>' +
+        (shown.map(function (d) { return debtCard(d, true); }).join('') || '<p class="mute">Kosong.</p>');
+    });
+  }
+
+  function debtForm(jenis) {
+    var utang = jenis === 'Utang', key = uid();
+    var unit = state.unit !== 'ALL' ? state.unit : state.data.units[0].unit_id;
+    showForm(utang ? 'Catat utang' : 'Catat piutang',
+      field('Unit', select('unit', state.data.units.map(function (u) { return [u.unit_id, u.nama_unit]; }), unit)) +
+      field(utang ? 'Nama pemberi utang' : 'Nama yang berutang', '<input name="nama" maxlength="40" required>') +
+      field('Nominal', money('nominal', 0, 'required')) +
+      field('Asalnya', select('asal', utang ? [['Uang', 'Pinjam uang sekarang'], ['Barang', 'Belanja belum dibayar'], ['Lama', 'Utang lama, sebelum pakai ArusKu']]
+        : [['Uang', 'Meminjamkan uang sekarang'], ['Barang', 'Penjualan belum dibayar'], ['Lama', 'Piutang lama, sebelum pakai ArusKu']], 'Uang')) +
+      '<div id="metode">Dompet' + chips('metode', lastWallet()) + '</div>' +
+      field('Jatuh tempo (boleh kosong)', '<input name="tempo" type="date">') +
+      field('Catatan', '<input name="catatan" maxlength="200">'),
+      function (f, ok, fail) {
+        if (!digits(f.nominal.value)) return fail({ message: 'Isi nominal dahulu.' });
+        call('saveDebt', [{ idempotency_key: key, unit_id: f.unit.value, jenis: jenis, nama: f.nama.value, nominal: digits(f.nominal.value),
+          asal: f.asal.value, metode: f.metode.value, jatuh_tempo: f.tempo.value, catatan: f.catatan.value }], ok, fail);
+      });
+    $('form').elements.asal.onchange = function () { $('metode').hidden = this.value !== 'Uang'; };
+  }
+
+  function payForm(d) {
+    var utang = d.jenis === 'Utang', key = uid(), spending = utang && d.asal === 'Barang';
+    showForm((utang ? 'Bayar utang ' : 'Terima dari ') + esc(d.nama),
+      '<p class="mute">Sisa ' + rp(d.sisa) + '. Boleh dicicil.</p>' + field('Nominal', money('nominal', d.sisa, 'required')) +
+      'Dompet' + chips('metode', lastWallet()) + (spending ? catChips() : ''),
+      function (f, ok, fail) {
+        if (!digits(f.nominal.value)) return fail({ message: 'Isi nominal dahulu.' });
+        call('payDebt', [{ idempotency_key: key, utang_id: d.utang_id, nominal: digits(f.nominal.value), metode: f.metode.value,
+          kategori: spending ? f.kategori.value : '', kategori_baru: spending ? f.katbaru.value : '' }], ok, fail);
+      });
   }
 
   /* ---------- Kelola kategori ---------- */
@@ -830,7 +984,14 @@
     if (x.unit) { state.unit = x.unit; shownKas = null; return load(true); }
     if (x.tab) { state.tab = x.tab; window.scrollTo(0, 0); return render(); }
     if (x.filter) { state.filter = x.filter; return render(); }
+    if ('wallets' in x) return openWallets();
     if (x.act) return openSheet(x.act, x.pos);
+    if (x.newdebt) return debtForm(x.newdebt);
+    if (x.debtview) { state.debtView = x.debtview; return render(); }
+    if (x.pay) return payForm(state.debts.filter(function (d) { return d.utang_id === x.pay; })[0]);
+    if (x.cancelDebt) {
+      return ask('Batalkan catatan ini?', function () { call('cancelDebt', [x.cancelDebt], function () { toast('Dibatalkan'); load(); }); });
+    }
     if ('editpos' in x) return editPos(x.editpos);
     if (x.do) {
       var t = state.tx[x.tx];

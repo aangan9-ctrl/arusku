@@ -33,10 +33,8 @@ Workflow hanya `push` kode server; versi web app diperbarui lewat Deploy > Manag
 
 ## Aturan hitung (melengkapi blueprint)
 - Pos terpenuhi = nilai terbesar antara isi amplop dan pembayaran (tidak dobel).
-- Safe-to-Spend = (kas - amplop belum dibayar - kekurangan Wajib) / sisa hari.
-- Tampilan Semua: Safe-to-Spend hanya dari unit Pribadi; setoran internal tidak dihitung dua kali.
-- Tutup buku menulis saldo awal (`Opname`) dan amplop ke tanggal 1 bulan berikutnya.
-- Opname membandingkan saldo per metode.
+- Tampilan Semua: Uang bebas hanya dari unit Pribadi; setoran internal tidak dihitung dua kali.
+- Tutup buku membawa isi amplop ke tanggal 1 bulan berikutnya; saldo berjalan sendiri.
 
 ## Kelola unit
 Tombol ⚙ Kelola di deretan unit: tambah, ubah nama/warna/target, aktif atau nonaktif. Unit bersaldo tidak bisa dinonaktifkan.
@@ -44,7 +42,7 @@ Tombol ⚙ Kelola di deretan unit: tambah, ubah nama/warna/target, aktif atau no
 ## Koreksi, pos, laporan
 - Batalkan tidak menghapus baris: status menjadi `Batal` dan tercatat di `Log_Audit`. Setoran antar-unit dan pindah metode batal berpasangan.
 - Lunasi memindahkan tanggal transaksi ke hari pencairan.
-- Saldo dan opname dihitung per metode. Gunakan Pindah Metode untuk setor tunai ke bank.
+- Saldo dan pencocokan dihitung per dompet. Gunakan Pindah Dompet untuk setor tunai ke bank.
 - Buka kembali hanya untuk periode tertutup terakhir.
 - PDF disimpan di folder Drive `ArusKu Laporan`, tidak dibagikan otomatis.
 
@@ -53,3 +51,9 @@ Lihat bagian Memperbarui di PANDUAN.md.
 
 ## Kategori pengeluaran
 Setiap Keluar dan Bayar Pos wajib berkategori. Saran diambil dari catatan yang pernah dipakai, lalu dari kata kunci. Kelola lewat Menu > Kategori pengeluaran; rekap ada di Laporan.
+
+## Utang & piutang
+Menu > Utang & Piutang. Asal "uang" menggerakkan kas tanpa dihitung pendapatan/pengeluaran; "barang" dihitung saat dibayar; "lama" untuk saldo sebelum memakai ArusKu. Utang yang jatuh tempo bulan ini mengurangi Uang bebas. Jangan dicatat lagi sebagai pos agar tidak terkurang dua kali.
+
+## Dompet dan ringkasan
+Dompet (tunai, bank, e-wallet) diatur di Beranda > Dompet > Atur. Saldo dihitung berjalan lintas bulan. Uang bebas = saldo - isi pos - tagihan (pos Wajib yang belum terpenuhi dan utang jatuh tempo bulan ini).

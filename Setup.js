@@ -21,6 +21,7 @@ function setup() {
   if (blank && ss.getSheets().length > 1) ss.deleteSheet(blank);
   seed_();
   seedKategori_();
+  seedDompet_();
   Logger.log('Database: ' + ss.getUrl());
   cekPemasangan();
 }

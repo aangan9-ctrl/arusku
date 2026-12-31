@@ -24,15 +24,26 @@ function cleared_(txs, periode, unitId) {
 
 function kasBersih_(txs) {
   return txs.reduce(function (s, t) {
-    if (t.jenis === 'Income' || t.jenis === 'Opname') return s + num_(t.nominal);
-    if (t.jenis === 'Expense' || t.jenis === 'Owner_Draw') return s - num_(t.nominal);
+    if (t.jenis === 'Income' || t.jenis === 'Opname' || t.jenis === 'Dana_Masuk') return s + num_(t.nominal);
+    if (t.jenis === 'Expense' || t.jenis === 'Owner_Draw' || t.jenis === 'Dana_Keluar') return s - num_(t.nominal);
     return s; // Transfer_Pos hanya memindahkan uang ke amplop
   }, 0);
 }
 
-/** Saldo per metode. Transfer_Pos hanya amplop, tidak memindahkan uang. */
+/**
+ * Semua transaksi cair sampai akhir periode: saldo berjalan seperti rekening, tidak bergantung
+ * pada tutup buku. Baris saldo awal dari versi lama dilewati agar tidak terhitung dua kali.
+ */
+function saldoTxs_(txs, periode, unitId) {
+  return txs.filter(function (t) {
+    return (!unitId || t.unit_id === unitId) && t.status_dana === 'Cleared' && String(t.tanggal).slice(0, 7) <= periode &&
+      !(t.jenis === 'Opname' && String(t.idempotency_key).indexOf('CLOSE:') === 0);
+  });
+}
+
+/** Saldo per dompet. Transfer_Pos hanya amplop, tidak memindahkan uang. */
 function saldoMetode_(txs) {
-  var out = { Cash: 0, QRIS: 0, Transfer: 0 };
+  var out = {};
   txs.forEach(function (t) { out[t.metode] = (out[t.metode] || 0) + kasBersih_([t]); });
   return out;
 }
@@ -62,45 +73,51 @@ function posStatus_(posList, txs, carryKurang) {
   });
 }
 
-function unitSummary_(txs, pos, targetPeriode, daysLeft) {
-  var kas = kasBersih_(txs);
-  var income = 0, internal = 0;
-  txs.forEach(function (t) {
-    if (t.jenis !== 'Income') return;
-    income += num_(t.nominal);
-    if (t.ref_transfer) internal += num_(t.nominal);
-  });
+/**
+ * kasTxs = saldo berjalan unit, txs = transaksi bulan ini.
+ * tagihan = pos Wajib yang belum terpenuhi + utang jatuh tempo bulan ini.
+ * bebas = uang yang tidak terikat pos maupun tagihan (negatif = kurang).
+ */
+function unitSummary_(kasTxs, txs, pos, targetPeriode, utangSegera) {
+  var kas = kasBersih_(kasTxs);
+  var income = 0;
+  txs.forEach(function (t) { if (t.jenis === 'Income') income += num_(t.nominal); });
   var wajibGap = 0, amplop = 0;
   pos.forEach(function (p) {
     if (p.tipe_dana === 'Wajib') wajibGap += p.sisaKurang;
     amplop += p.saldoAmplop;
   });
-  var gap = Math.max(0, num_(targetPeriode) - income);
+  var tagihan = wajibGap + num_(utangSegera);
   return {
-    kasBersih: kas, income: income, incomeInternal: internal, target: num_(targetPeriode),
-    gapTarget: gap, daysLeft: daysLeft,
-    needPerDay: daysLeft > 0 ? Math.ceil(gap / daysLeft) : gap,
-    wajibGap: wajibGap, saldoAmplop: amplop,
-    safeToSpend: daysLeft > 0 ? Math.max(0, Math.floor((kas - amplop - wajibGap) / daysLeft)) : 0
+    kasBersih: kas, income: income, target: num_(targetPeriode),
+    gapTarget: Math.max(0, num_(targetPeriode) - income),
+    wajibGap: wajibGap, saldoAmplop: amplop, tagihan: tagihan, bebas: kas - amplop - tagihan
   };
 }
 
 /**
- * Gabungan tampilan "Semua". Safe-to-Spend hanya dari unit Pribadi (dana kelolaan
- * bukan hak pribadi). Target hanya dari unit hitung_target_pribadi, dan setoran
- * antar-unit di dalam kelompok itu tidak dihitung dua kali.
+ * Gabungan tampilan "Semua". Uang bebas hanya dari unit Pribadi (dana kelolaan bukan hak
+ * pribadi). Target hanya dari unit hitung_target_pribadi, dan setoran antar-unit di dalam
+ * kelompok itu tidak dihitung dua kali.
  */
-function combine_(rows, daysLeft) {
-  var out = { kasBersih: 0, income: 0, target: 0, gapTarget: 0, needPerDay: 0,
-    wajibGap: 0, saldoAmplop: 0, safeToSpend: 0, daysLeft: daysLeft };
+function combine_(rows) {
+  var out = { kasBersih: 0, income: 0, target: 0, gapTarget: 0, wajibGap: 0, saldoAmplop: 0, tagihan: 0,
+    bebas: 0, bebasKas: 0, bebasAmplop: 0, bebasTagihan: 0 };
   var targetIncome = 0, internalRefs = {};
   rows.forEach(function (r) {
-    out.kasBersih += r.summary.kasBersih;
-    out.wajibGap += r.summary.wajibGap;
-    out.saldoAmplop += r.summary.saldoAmplop;
-    if (r.unit.tipe_unit === 'Pribadi') out.safeToSpend += r.summary.safeToSpend;
+    var s = r.summary;
+    out.kasBersih += s.kasBersih;
+    out.wajibGap += s.wajibGap;
+    out.saldoAmplop += s.saldoAmplop;
+    out.tagihan += s.tagihan;
+    if (r.unit.tipe_unit === 'Pribadi') {
+      out.bebas += s.bebas;
+      out.bebasKas += s.kasBersih;
+      out.bebasAmplop += s.saldoAmplop;
+      out.bebasTagihan += s.tagihan;
+    }
     if (isTrue_(r.unit.hitung_target_pribadi)) {
-      out.target += r.summary.target;
+      out.target += s.target;
       r.txs.forEach(function (t) {
         if (t.jenis === 'Owner_Draw' && t.ref_transfer) internalRefs[t.ref_transfer] = true;
       });
@@ -114,7 +131,6 @@ function combine_(rows, daysLeft) {
   });
   out.income = targetIncome;
   out.gapTarget = Math.max(0, out.target - targetIncome);
-  out.needPerDay = daysLeft > 0 ? Math.ceil(out.gapTarget / daysLeft) : out.gapTarget;
   return out;
 }
 
@@ -150,6 +166,6 @@ function rollover_(pos) {
 
 if (typeof module !== 'undefined') {
   module.exports = { daysLeft_: daysLeft_, nextPeriode_: nextPeriode_, cleared_: cleared_,
-    kasBersih_: kasBersih_, saldoMetode_: saldoMetode_, posStatus_: posStatus_, unitSummary_: unitSummary_,
+    kasBersih_: kasBersih_, saldoMetode_: saldoMetode_, saldoTxs_: saldoTxs_, posStatus_: posStatus_, unitSummary_: unitSummary_,
     combine_: combine_, autoSplit_: autoSplit_, rollover_: rollover_ };
 }

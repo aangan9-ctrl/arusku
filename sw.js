@@ -1,5 +1,5 @@
 // Menyimpan kerangka aplikasi supaya bisa dibuka saat offline. Data API tidak disimpan di sini.
-const CACHE = 'arusku-fba9975e';
+const CACHE = 'arusku-__VERSION__';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

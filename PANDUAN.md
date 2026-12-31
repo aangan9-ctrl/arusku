@@ -41,3 +41,10 @@ Tampilan ada di GitHub Pages, data ada di Google Spreadsheet pribadi Anda. Gunak
 | "server error: jawaban tidak dikenali" | *Who has access* belum **Anyone**, atau belum membuat New version. |
 | Halaman GitHub 404 | Pages belum selesai, atau folder yang dipilih bukan `/docs`. |
 | `SHEET_ID belum ada` | `setup` belum dijalankan. |
+
+## Memperbarui yang sudah terpasang
+1. Apps Script: ganti seluruh isi dengan `Code.gs` baru, Simpan.
+2. Jalankan `setup` sekali (menambah tab `Dompet`; data lama tidak dihapus).
+3. Deploy > Manage deployments > ikon pensil > Version: **New version** > Deploy. Jangan buat deployment baru, agar URL tetap sama.
+4. GitHub: unggah ulang folder `docs` (serta `src` dan `web`), lalu Commit.
+5. Di HP: tutup aplikasi dan buka lagi (bila perlu dua kali). URL, kunci, dan PIN tidak berubah.

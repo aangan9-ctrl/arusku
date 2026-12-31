@@ -53,14 +53,15 @@ function compute_(periode) {
   var posAll = read_('Pos_Pembayaran');
   var txAll = read_('Transaksi');
   var snaps = read_('Tutup_Buku');
-  var days = daysLeft_(periode, today_());
+  var debts = debtStatus_(read_('Utang'), txAll);
+  var current = periode >= today_().slice(0, 7);
   return units.map(function (u) {
     var cfg = configs.filter(function (c) { return c.unit_id === u.unit_id; })[0] || {};
     var txs = cleared_(txAll, periode, u.unit_id);
     var pos = posStatus_(posAll.filter(function (p) { return p.unit_id === u.unit_id && posAktif_(p); }), txs,
       carryFor_(snaps, u.unit_id, periode));
     return { unit: u, config: cfg, txs: txs, pos: pos,
-      summary: unitSummary_(txs, pos, cfg.target_pendapatan, days) };
+      summary: unitSummary_(saldoTxs_(txAll, periode, u.unit_id), txs, pos, cfg.target_pendapatan, current ? dueDebt_(debts, u.unit_id, today_()) : 0) };
   });
 }
 
@@ -72,7 +73,18 @@ function getBootstrapData(periode, unitFilter) {
     ? rows.filter(function (r) { return r.unit.unit_id === unitFilter; }) : rows;
   var ids = selected.map(function (r) { return r.unit.unit_id; });
   var summary = selected.length === 1 && unitFilter && unitFilter !== 'ALL'
-    ? selected[0].summary : combine_(selected, daysLeft_(periode, today_()));
+    ? selected[0].summary : combine_(selected);
+  var txAll = read_('Transaksi');
+  var saldoUnit = {};
+  rows.forEach(function (r) { saldoUnit[r.unit.unit_id] = saldoMetode_(saldoTxs_(txAll, periode, r.unit.unit_id)); });
+  var saldo = {};
+  ids.forEach(function (id) {
+    Object.keys(saldoUnit[id]).forEach(function (m) { saldo[m] = (saldo[m] || 0) + saldoUnit[id][m]; });
+  });
+  var arus = function (p) {
+    return totals_(ids.reduce(function (a, id) { return a.concat(cleared_(txAll, p, id)); }, []));
+  };
+  var top = getCategoryReport(periode, unitFilter || 'ALL').rows[0];
   var recent = read_('Transaksi').filter(function (t) {
     return ids.indexOf(t.unit_id) >= 0 && String(t.tanggal).slice(0, 7) === periode;
   }).reverse().slice(0, 20);
@@ -94,10 +106,14 @@ function getBootstrapData(periode, unitFilter) {
       return ids.indexOf(t.unit_id) >= 0 && (t.status_dana === 'Pending_Piutang' || t.status_dana === 'Tertahan');
     }),
     categories: getCategories(),
+    debts: getDebts('ALL').filter(function (d) { return d.sisa > 0 && ids.indexOf(d.unit_id) >= 0; }),
     hints: read_('Transaksi').filter(function (t) {
       return t.jenis === 'Expense' && t.status_dana !== 'Batal' && t.kategori && t.catatan;
     }).slice(-200).map(function (t) { return { catatan: String(t.catatan), kategori: t.kategori }; }),
-    saldoMetode: saldoMetode_(selected.reduce(function (a, r) { return a.concat(r.txs); }, [])),
+    saldoMetode: saldo,
+    saldoUnit: saldoUnit,
+    dompet: getWallets(),
+    arus: { kini: arus(periode), lalu: arus(prevPeriode_(periode)), top: top && top.kini ? top : null },
     presets: [50000, 100000, 500000]
   };
 }
@@ -115,11 +131,12 @@ function buildTx_(p, extra) {
   var tx = {
     tx_id: id_('TX'), idempotency_key: p.idempotency_key, tanggal: requireDate_(p.tanggal),
     unit_id: p.unit_id, jenis: p.jenis, pos_id: p.pos_id || '', ref_transfer: '',
-    nominal: p.nominal, metode: requireEnum_(p.metode, ['QRIS', 'Transfer', 'Cash'], 'Metode'),
+    nominal: p.nominal, metode: requireWallet_(p.metode),
     status_dana: requireEnum_(p.status_dana || 'Cleared', ['Cleared', 'Pending_Piutang', 'Tertahan'], 'Status dana'),
     catatan: String(p.catatan || '').slice(0, 200),
     bukti_url: /^https:\/\//.test(p.bukti_url || '') ? p.bukti_url : '',
-    kategori: p.kategori || ''
+    kategori: p.kategori || '',
+    utang_id: ''
   };
   for (var k in extra) tx[k] = extra[k];
   return tx;
@@ -182,6 +199,7 @@ function saveOwnerDraw(payload) {
     var out = buildTx_(base, { idempotency_key: payload.idempotency_key + ':out', unit_id: payload.from_unit,
       jenis: 'Owner_Draw', pos_id: payload.pos_id || '', ref_transfer: ref });
     var inn = buildTx_(base, { idempotency_key: payload.idempotency_key + ':in', unit_id: payload.to_unit,
+      metode: requireWallet_(payload.metode_to || payload.metode),
       jenis: 'Income', ref_transfer: ref });
     append_('Transaksi', [out, inn]); // satu setValues = dua baris masuk bersamaan
     audit_('OWNER_DRAW', ref, payload.from_unit, payload.to_unit + ' ' + nominal);
@@ -200,8 +218,10 @@ function recordOpname(payload) {
     var tanggal = today_();
     var periode = tanggal.slice(0, 7);
     assertOpen_(payload.unit_id, periode);
-    requireEnum_(payload.metode, ['QRIS', 'Transfer', 'Cash'], 'Metode');
-    var buku = saldoMetode_(cleared_(read_('Transaksi'), periode, payload.unit_id))[payload.metode];
+    requireWallet_(payload.metode);
+    // Cakupan 'dompet': bandingkan seluruh isi dompet; selisih dicatat ke unit terpilih.
+    var cakupan = payload.cakupan === 'unit' ? payload.unit_id : '';
+    var buku = saldoMetode_(saldoTxs_(read_('Transaksi'), periode, cakupan))[payload.metode] || 0;
     var selisih = aktual - buku;
     var txId = '';
     if (selisih !== 0) {
@@ -233,13 +253,9 @@ function tutupBukuPeriode(periode, unitId) {
     // Saldo awal bulan depan dan amplop yang dibawa.
     var carry = [];
     var kas = r.summary.kasBersih;
-    var base = { tanggal: first, unit_id: unitId, metode: 'Transfer', status_dana: 'Cleared' };
-    var perMetode = saldoMetode_(r.txs);
-    Object.keys(perMetode).forEach(function (m) {
-      if (perMetode[m] === 0) return;
-      carry.push(buildTx_(base, { idempotency_key: 'CLOSE:' + unitId + ':' + periode + ':' + m, jenis: 'Opname',
-        metode: m, nominal: perMetode[m], catatan: 'Saldo awal dari ' + periode }));
-    });
+    // Saldo dihitung berjalan, jadi yang dibawa ke bulan depan hanya isi amplop.
+    var base = { tanggal: first, unit_id: unitId, status_dana: 'Cleared' };
+    base.metode = getWallets().filter(function (d) { return d.aktif; })[0].dompet_id;
     Object.keys(roll.amplop).forEach(function (posId) {
       carry.push(buildTx_(base, { idempotency_key: 'CLOSE:' + unitId + ':' + periode + ':' + posId,
         jenis: 'Transfer_Pos', pos_id: posId, nominal: roll.amplop[posId], catatan: 'Amplop dari ' + periode }));

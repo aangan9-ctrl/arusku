@@ -37,18 +37,19 @@ function html_(v) {
 function exportPdf(periode, unitFilter) {
   var report = getReport(periode, unitFilter);
   var ids = report.map(function (r) { return r.unit_id; });
+  var dompet = walletNames_();
   var rp = function (n) { return 'Rp' + Number(n).toLocaleString('id-ID'); };
   var html = '<html><body style="font-family:sans-serif;font-size:11px"><h2>Laporan ArusKu ' + periode + '</h2>';
   report.forEach(function (r) {
     html += '<h3>' + html_(r.nama_unit) + '</h3><p>Pendapatan ' + rp(r.kini.pendapatan) + ' | Pengeluaran ' +
       rp(r.kini.pengeluaran) + ' | Setoran masuk ' + rp(r.kini.setoranMasuk) + ' | Setoran keluar ' +
       rp(r.kini.setoranKeluar) + '</p><table border="1" cellspacing="0" cellpadding="4" width="100%">' +
-      '<tr><th>Tanggal</th><th>Jenis</th><th>Metode</th><th>Status</th><th>Catatan</th><th>Nominal</th></tr>';
+      '<tr><th>Tanggal</th><th>Jenis</th><th>Dompet</th><th>Status</th><th>Catatan</th><th>Nominal</th></tr>';
     read_('Transaksi').filter(function (t) {
       return t.unit_id === r.unit_id && ids.indexOf(t.unit_id) >= 0 && t.status_dana !== 'Batal' &&
         String(t.tanggal).slice(0, 7) === periode;
     }).sort(function (a, b) { return String(a.tanggal).localeCompare(String(b.tanggal)); }).forEach(function (t) {
-      html += '<tr><td>' + [t.tanggal, t.jenis, t.metode, t.status_dana, t.catatan].map(html_).join('</td><td>') +
+      html += '<tr><td>' + [t.tanggal, t.jenis, dompet[t.metode] || t.metode, t.status_dana, t.catatan].map(html_).join('</td><td>') +
         '</td><td align="right">' + rp(t.nominal) + '</td></tr>';
     });
     html += '</table>';
