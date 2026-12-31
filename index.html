@@ -149,6 +149,8 @@
   body.locked .pad button { width: 100%; max-width: 96px; height: 56px; border-radius: 18px; touch-action: manipulation; }
   body.locked .pin button.link { margin: 6px auto 0; }
   @media (max-height: 640px) { body.locked .pad button { height: 48px; } body.locked .pad { gap: 6px; } }
+  button.primary[data-ang] { margin-bottom: 12px; }
+  .card > .row:has([data-ang]) { margin-top: 10px; }
 </style>
 
 </head>
@@ -511,7 +513,7 @@
     if (hit) { state.data = hit; render(); }
     call('getBootstrapData', [periode, unit], function (d) {
       if (unit !== state.unit || periode !== state.periode) return;
-      if (!d.dompet) return toast('Code.gs di Apps Script belum diperbarui.');
+      if (!d.dompet || !d.angsuran) return toast('Code.gs di Apps Script belum diperbarui.');
       state.data = d;
       state.periode = d.periode;
       cache[unit + d.periode] = d;
@@ -562,7 +564,7 @@
       '<progress max="' + (p.target || 1) + '" value="' + p.terpenuhi + '"></progress>' +
       '<div class="row"><button data-act="isi" data-pos="' + esc(p.pos_id) + '">Isi Pos</button>' +
       '<button data-act="bayar" data-pos="' + esc(p.pos_id) + '">Bayar Pos</button>' +
-      '<button data-editpos="' + esc(p.pos_id) + '">Ubah</button></div></div>';
+      '<button ' + (p.angsuran ? 'data-ang' : 'data-editpos') + '="' + esc(p.pos_id) + '">Ubah</button></div></div>';
   }
 
   function isDue(p) {
@@ -678,7 +680,7 @@
     var active = d.units.filter(function (u) { return u.unit_id === state.unit; })[0];
     document.documentElement.style.setProperty('--p', active && /^#[0-9a-f]{6}$/i.test(active.warna_hex) ? active.warna_hex : '#0f766e');
     [].forEach.call(document.querySelectorAll('.tabs [data-tab]'), function (b) {
-      var tab = state.tab === 'report' || state.tab === 'close' || state.tab === 'debt' ? 'more' : state.tab;
+      var tab = ['report', 'close', 'debt', 'angsuran'].indexOf(state.tab) >= 0 ? 'more' : state.tab;
       b.className = b.dataset.tab === tab ? 'on' : '';
       if (!b.querySelector('svg')) b.innerHTML = icon(b.dataset.tab) + '<span>' + b.textContent + '</span>';
     });
@@ -726,6 +728,7 @@
         (s.target ? '<div class="card"><div class="split"><span class="mute">Target pendapatan</span><b>' +
           Math.min(100, Math.round((s.target - s.gapTarget) / s.target * 100)) + '%</b></div><progress max="' + s.target + '" value="' + (s.target - s.gapTarget) +
           '"></progress><div class="mute">' + (s.gapTarget ? 'Kurang ' + money_(s.gapTarget) + ' dari ' + money_(s.target) : 'Target tercapai') + '</div></div>' : '') +
+        angsuranRingkas(d) +
         '<div class="head"><h2>Utang & Piutang</h2><button data-tab="debt">Lihat semua</button></div>' +
         ((d.debts || []).slice(0, 2).map(function (x) { return debtCard(x, false); }).join('') || '<p class="mute">Tidak ada yang belum lunas.</p>') +
         (d.pending.length ? '<h2>Belum cair / tertahan</h2>' + txList(d.pending, '') : '') +
@@ -742,13 +745,15 @@
       html = '<div class="row"><select id="jenis" aria-label="Jenis">' + ['', 'Income', 'Expense', 'Transfer_Pos', 'Owner_Draw', 'Dana_Masuk', 'Dana_Keluar', 'Opname'].map(function (j) {
         return '<option value="' + j + '"' + (j === state.jenis ? ' selected' : '') + '>' + (LABEL[j] || 'Semua jenis') + '</option>';
       }).join('') + '</select><input id="q" type="search" placeholder="Cari" value="' + esc(state.q) + '"></div><div id="list">Memuat…</div>';
+    } else if (state.tab === 'angsuran') {
+      html = angsuranLayar(d);
     } else if (state.tab === 'debt') {
       html = '<div class="row"><button class="primary" data-newdebt="Utang">+ Utang</button><button class="primary" data-newdebt="Piutang">+ Piutang</button></div>' +
         '<div class="filters">' + ['Utang', 'Piutang', 'Lunas'].map(function (v) {
           return '<button data-debtview="' + v + '" class="' + (state.debtView === v ? 'on' : '') + '">' + v + '</button>';
         }).join('') + '</div><div id="list">Memuat…</div>';
     } else if (state.tab === 'more') {
-      html = '<h2>Menu</h2><div class="menu">' + [['data-tab="report"', 'report', 'Laporan & PDF'], ['data-tab="debt"', 'draw', 'Utang & Piutang'], ['data-tab="close"', 'close', 'Tutup Buku'],
+      html = '<h2>Menu</h2><div class="menu">' + [['data-tab="report"', 'report', 'Laporan & PDF'], ['data-tab="angsuran"', 'close', 'Angsuran'], ['data-tab="debt"', 'draw', 'Utang & Piutang'], ['data-tab="close"', 'close', 'Tutup Buku'],
         ['data-wallets', 'pos', 'Dompet'], ['data-act="opname"', 'opname', 'Cocokkan saldo'], ['data-act="pindah"', 'pindah', 'Pindah dompet'], ['data-cats', 'tag', 'Kategori pengeluaran'], ['data-units', 'more', 'Kelola unit'], ['data-lock', 'lock', 'Kunci sekarang'], ['data-newpin', 'key', 'Ganti PIN'], ['data-link', 'out', 'Putuskan sambungan']].map(function (x) {
           return '<button ' + x[0] + '>' + icon(x[1]) + x[2] + '</button>';
         }).join('') + '</div>';
@@ -824,6 +829,82 @@
       });
   }
 
+  /* ---------- Angsuran ---------- */
+  var BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  function bln(s) { return BULAN[Number(s.slice(5, 7)) - 1] + ' ' + s.slice(0, 4); }
+  function geser(s, n) {
+    var t = Number(s.slice(0, 4)) * 12 + Number(s.slice(5, 7)) - 1 + n;
+    return Math.floor(t / 12) + '-' + ('0' + (t % 12 + 1)).slice(-2);
+  }
+  function berjalan(a, periode) { return a.mulai <= periode && a.selesai >= periode; }
+
+  function angsuranRingkas(d) {
+    var list = d.angsuran || [];
+    if (!list.length) return '';
+    var aktif = list.filter(function (a) { return berjalan(a, d.periode); });
+    var total = aktif.reduce(function (s, a) { return s + a.nominal; }, 0);
+    return '<div class="card"><div class="split"><span class="mute">Angsuran per bulan</span><button class="link" data-tab="angsuran">Lihat</button></div>' +
+      '<div class="split"><b>' + money_(total) + '</b><span class="mute">' + aktif.length + ' angsuran</span></div></div>';
+  }
+
+  function angsuranLayar(d) {
+    var list = d.angsuran || [];
+    var total = list.reduce(function (s, a) { return s + (berjalan(a, d.periode) ? a.nominal : 0); }, 0);
+    var sisa = list.reduce(function (s, a) { return s + a.sisaTotal; }, 0);
+    var ada = {};
+    d.posStatus.forEach(function (p) { ada[p.pos_id] = true; });
+    return '<button class="primary" data-ang="">+ Angsuran</button>' +
+      (list.length ? '<div class="card"><div class="split line"><span>Per bulan</span><b>' + money_(total) + '</b></div>' +
+        '<div class="split line"><span>Perkiraan sisa seluruhnya</span><b>' + money_(sisa) + '</b></div></div>' : '') +
+      (list.map(function (a) {
+        var status = a.mulai > d.periode ? 'Mulai ' + bln(a.mulai) : !a.sisaKali ? 'Lunas' :
+          a.tagihan ? 'Belum dibayar ' + rp(a.tagihan) : 'Bulan ini sudah dibayar';
+        return '<div class="card"><div class="split"><b>' + esc(a.nama) + '</b><b>' + rp(a.nominal) + '</b></div>' +
+          '<div class="mute">' + esc(unitName(a.unit_id)) + ' · tgl ' + a.tempo + ' · sampai ' + bln(a.selesai) + '</div>' +
+          '<div class="split line"><span>Sisa ' + a.sisaKali + ' kali</span><b>' + rp(a.sisaTotal) + '</b></div>' +
+          '<div class="' + (a.tunggakan ? 'out' : 'mute') + '">' + status + (a.tunggakan ? ' · ada tunggakan' : '') + '</div>' +
+          '<div class="row">' + (ada[a.pos_id] ? '<button data-act="bayar" data-pos="' + esc(a.pos_id) + '">Bayar</button>' : '') +
+          '<button data-ang="' + esc(a.pos_id) + '">Ubah</button></div></div>';
+      }).join('') || '<p class="mute">Belum ada angsuran. Tambahkan cicilan motor, mobil, atau rumah.</p>');
+  }
+
+  function editAngsuran(posId) {
+    var d = state.data;
+    var a = (d.angsuran || []).filter(function (x) { return x.pos_id === posId; })[0];
+    var kini = todayWib().slice(0, 7);
+    var bulan = function (name, value, extra) { return '<input name="' + name + '" type="month" required value="' + value + '" ' + (extra || '') + '>'; };
+    var tempo = '<input name="tempo" type="number" inputmode="numeric" min="1" max="31" required value="' + (a ? a.tempo : '') + '">';
+    showForm(a ? 'Ubah angsuran' : 'Angsuran baru',
+      (a ? '' : field('Unit', select('unit', d.units.map(function (u) { return [u.unit_id, u.nama_unit]; }), state.unit !== 'ALL' ? state.unit : d.units[0].unit_id))) +
+      field('Nama', '<input name="nama" maxlength="40" required placeholder="mis. Angsuran motor" value="' + esc(a ? a.nama : '') + '">') +
+      field(a ? 'Cicilan per bulan (ubah bila berganti)' : 'Cicilan per bulan', money('nominal', a ? a.nominal : 0, 'required')) +
+      (a ? field('Nominal di atas berlaku mulai', bulan('berlaku', kini < a.mulai ? a.mulai : kini)) +
+        (a.jadwal.length > 1 ? '<p class="mute">Riwayat: ' + a.jadwal.map(function (j) { return bln(j[0]) + ' ' + rp(j[1]); }).join(' → ') + '</p>' : '')
+        : field('Angsuran pertama yang belum dibayar (bulan)', bulan('mulai', kini))) +
+      field('Jatuh tempo setiap tanggal', tempo) +
+      field('Cicilan terakhir (bulan dan tahun)', bulan('selesai', a ? a.selesai : '')) +
+      field('Pasang di Google Calendar?', select('kalender', [['1', 'Ya, ingatkan H-3 dan H-1'], ['0', 'Tidak']], !a || a.kalender ? '1' : '0')) +
+      (a ? '<button type="button" data-stopang="' + esc(a.pos_id) + '">Hentikan / lunas dipercepat</button>' : ''),
+      function (f, ok, fail) {
+        var p = { pos_id: a ? a.pos_id : '', unit_id: a ? a.unit_id : f.unit.value, nama: f.nama.value, nominal: digits(f.nominal.value),
+          tempo: Number(f.tempo.value), selesai: f.selesai.value, kalender: f.kalender.value === '1' };
+        if (a) p.berlaku = f.berlaku.value; else p.mulai = f.mulai.value;
+        if (!p.nominal) return fail(new Error('Isi nominal dahulu.'));
+        call('saveAngsuran', [p], function (r) {
+          ok();
+          if (r.kalender_error) toast('Tersimpan, tetapi kalender gagal: ' + r.kalender_error);
+        }, fail);
+      });
+    $('form').onchange = null;
+  }
+
+  function hentikanAngsuran(posId) {
+    $('sheet').close();
+    ask('Hentikan angsuran ini? Riwayat pembayaran tetap ada.', function () {
+      call('stopAngsuran', [posId], function () { toast('Dihentikan'); load(); }, function (e) { toast(friendly(e.message)); });
+    });
+  }
+
   function editPos(posId) {
     call('getPos', [], function (list) {
       var p = list.filter(function (x) { return x.pos_id === posId; })[0];
@@ -834,7 +915,7 @@
         return '<input name="' + name + '" type="number" inputmode="numeric" step="any" min="' + min + '"' +
           (max ? ' max="' + max + '"' : '') + ' value="' + esc(value) + '">';
       };
-      var inactive = list.filter(function (x) { return !x.aktif; });
+      var inactive = list.filter(function (x) { return !x.aktif && !(state.data.angsuran || []).some(function (a) { return a.pos_id === x.pos_id; }); });
       showForm(isNew ? 'Pos baru' : 'Ubah pos',
         field('Unit', select('unit', state.data.units.map(function (u) { return [u.unit_id, u.nama_unit]; }), p.unit_id)) +
         field('Nama pos', '<input name="nama" maxlength="40" required value="' + esc(p.nama_pos) + '">') +
@@ -860,6 +941,7 @@
     var d = state.data;
     var pos = d.posStatus.filter(function (p) { return p.pos_id === posId; })[0];
     var unit = pos ? pos.unit_id : (state.unit !== 'ALL' ? state.unit : d.units[0].unit_id);
+    var angsur = act === 'bayar' && (d.angsuran || []).filter(function (a) { return a.pos_id === posId; })[0];
     var titles = { masuk: 'Pemasukan', keluar: 'Pengeluaran', isi: 'Isi Pos', bayar: 'Bayar Pos', draw: 'Draw / Setor', opname: 'Cocokkan Saldo', split: 'Auto-Split', pindah: 'Pindah Dompet' };
     var needPos = act === 'isi' || act === 'bayar';
     var spending = act === 'keluar' || act === 'bayar';
@@ -872,7 +954,7 @@
       field(act === 'draw' ? 'Dari unit' : 'Unit', '<select name="unit">' + units + '</select>') +
       (act === 'draw' ? field('Ke unit', '<select name="to">' + options(d.units, 'unit_id', 'nama_unit', 'U_PRIBADI') + '</select>') : '') +
       (needPos ? field('Pos', '<select name="pos" required>' + posOptions(unit) + '</select>') : '') +
-      field(act === 'opname' ? 'Saldo sebenarnya di dompet' : 'Nominal', money('nominal', 0, 'required')) +
+      field(act === 'opname' ? 'Saldo sebenarnya di dompet' : 'Nominal', money('nominal', angsur ? angsur.tagihan || angsur.nominal : 0, 'required')) +
       (act === 'opname' ? '' : '<div class="row">' + d.presets.map(function (n) {
         return '<button type="button" data-preset="' + n + '">+' + (n / 1000) + 'rb</button>';
       }).join('') + '</div>') +
@@ -1157,6 +1239,8 @@
     if (x.tab) { state.tab = x.tab; window.scrollTo(0, 0); return render(); }
     if (x.filter) { state.filter = x.filter; return render(); }
     if ('wallets' in x) return openWallets();
+    if ('ang' in x) return editAngsuran(x.ang);
+    if (x.stopang) return hentikanAngsuran(x.stopang);
     if (x.act) return openSheet(x.act, x.pos);
     if (x.newdebt) return debtForm(x.newdebt);
     if (x.debtview) { state.debtView = x.debtview; return render(); }
