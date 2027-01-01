@@ -411,7 +411,7 @@
     pinPress = null;
     document.body.classList.remove('setup', 'locked');
     // Data terakhir ditampilkan dulu, supaya bisa mencatat walau sedang offline.
-    if (last && last.dompet) {
+    if (last && last.dompet && last.saldoAwal !== undefined) {
       state.data = last;
       state.periode = last.periode;
       $('periode').value = last.periode;
@@ -513,7 +513,7 @@
     if (hit) { state.data = hit; render(); }
     call('getBootstrapData', [periode, unit], function (d) {
       if (unit !== state.unit || periode !== state.periode) return;
-      if (!d.dompet || !d.angsuran) return toast('Code.gs di Apps Script belum diperbarui.');
+      if (!d.dompet || !d.angsuran || d.saldoAwal === undefined) return toast('Code.gs di Apps Script belum diperbarui.');
       state.data = d;
       state.periode = d.periode;
       cache[unit + d.periode] = d;
@@ -561,6 +561,7 @@
     return '<div class="card"><div class="split"><b>' + esc(p.nama_pos) + '</b><span>' + rp(p.sisaKurang) + ' kurang</span></div>' +
       '<div class="mute">' + esc(unitName(p.unit_id)) + ' · ' + esc(LABEL[p.tipe_dana] || p.tipe_dana) +
       (p.jatuh_tempo_tgl ? ' · tgl ' + p.jatuh_tempo_tgl : '') + ' · amplop ' + rp(p.saldoAmplop) + '</div>' +
+      (p.tunggakan ? '<div class="out">Termasuk tunggakan bulan lalu ' + rp(p.tunggakan) + '</div>' : '') +
       '<progress max="' + (p.target || 1) + '" value="' + p.terpenuhi + '"></progress>' +
       '<div class="row"><button data-act="isi" data-pos="' + esc(p.pos_id) + '">Isi Pos</button>' +
       '<button data-act="bayar" data-pos="' + esc(p.pos_id) + '">Bayar Pos</button>' +
@@ -720,10 +721,13 @@
         baris(semua ? 'Saldo pribadi' : 'Saldo', money_(semua ? s.bebasKas : s.kasBersih)) +
         baris('Disisihkan di pos', '− ' + money_(semua ? s.bebasAmplop : s.saldoAmplop)) +
         baris('Tagihan belum dibayar', '− ' + money_(semua ? s.bebasTagihan : s.tagihan)) + '</div>' +
-        '<div class="card"><div class="mute">Bulan ini</div>' +
+        '<div class="card"><div class="mute">Bulan ' + bln(d.periode) + '</div>' +
+        baris('Saldo bulan lalu', money_(d.saldoAwal)) +
         baris('Pemasukan' + banding(d.arus.kini.pendapatan, d.arus.lalu.pendapatan), money_(d.arus.kini.pendapatan), 'in') +
         baris('Pengeluaran' + banding(d.arus.kini.pengeluaran, d.arus.lalu.pengeluaran), money_(d.arus.kini.pengeluaran), 'out') +
         baris(diff < 0 ? 'Defisit' : 'Sisa lebih', money_(diff), diff < 0 ? 'out total' : 'total') +
+        baris('Utang, setoran & penyesuaian', money_(d.saldoAkhir - d.saldoAwal - diff)) +
+        baris('Saldo akhir', money_(d.saldoAkhir), 'total') +
         (d.arus.top ? '<div class="mute">Pengeluaran terbesar: <b>' + esc(d.arus.top.nama) + '</b> ' + money_(d.arus.top.kini) + '</div>' : '') + '</div>' +
         (s.target ? '<div class="card"><div class="split"><span class="mute">Target pendapatan</span><b>' +
           Math.min(100, Math.round((s.target - s.gapTarget) / s.target * 100)) + '%</b></div><progress max="' + s.target + '" value="' + (s.target - s.gapTarget) +
@@ -760,7 +764,11 @@
     } else if (state.tab === 'report') {
       html = '<div id="list">Memuat…</div>';
     } else {
-      html = d.recon.map(function (r) {
+      var pilihan = [[0, 'Mati (tutup manual)']];
+      for (var i = 1; i <= 28; i++) pilihan.push([i, 'Tanggal ' + i]);
+      html = (d.tglTutup === undefined ? '' : '<div class="card">' + field('Tutup buku otomatis', select('tglTutup', pilihan, d.tglTutup)) +
+        '<p class="mute">Menutup bulan lalu saat email pagi (sekitar 07.00). Setelah ditutup, transaksi bulan itu tidak bisa diubah.</p></div>') +
+        d.recon.map(function (r) {
         return '<div class="card split"><div><b>' + esc(r.nama_unit) + '</b><div class="mute">Kas ' + rp(r.kasBersih) + '</div></div>' +
           (r.locked ? '<span class="mute">Ditutup</span>' : '<button data-close="' + esc(r.unit_id) + '">Tutup Bulan</button>') + '</div>';
       }).join('') + '<h2>Riwayat</h2>' + (d.history.map(function (h) {
@@ -1294,6 +1302,11 @@
   $('sheet').addEventListener('pointerdown', function (e) { startY = e.target.classList.contains('handle') ? e.clientY : null; });
   $('sheet').addEventListener('pointerup', function (e) { if (startY !== null && e.clientY - startY > 60) this.close(); startY = null; });
   $('view').addEventListener('change', function (e) {
+    if (e.target.name === 'tglTutup') {
+      call('saveTglTutup', [Number(e.target.value)], function () { toast('Tersimpan'); load(); },
+        function (err) { toast(friendly(err.message)); load(); });
+      return;
+    }
     if (e.target.id === 'jenis') state.jenis = e.target.value;
     else if (e.target.id === 'q') state.q = e.target.value;
     else return;
